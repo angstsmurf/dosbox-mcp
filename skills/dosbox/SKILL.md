@@ -228,8 +228,58 @@ punctuation. For non-printable / function / modifier keys, use
 | Home/End       | `"home"`, `"end"`                       |
 | Page Up/Down   | `"pgup"`, `"pgdn"`                      |
 
-Ctrl-C from gdb-style "halt the running program" is `dosbox_break`,
-**not** a keystroke.
+For modifier combinations, use ``dosbox_press_combo``:
+
+```
+dosbox_press_combo(keys=["ctrl", "f5"])           # screenshot keybinding
+dosbox_press_combo(keys=["alt", "ret"])           # toggle fullscreen
+dosbox_press_combo(keys=["ctrl", "alt", "del"])   # warm reboot
+dosbox_press_combo(keys=["ctrl", "c"])            # guest-side Ctrl+C
+                                                  # (signal to running prog)
+dosbox_press_combo(keys=["shift", "f3"])          # game-specific binding
+```
+
+Each name in ``keys`` is pressed *down* in order, held for ``hold_ms``
+(default 100), then released in reverse. Modifiers go first.
+
+**Two different "Ctrl+C"s** worth distinguishing:
+
+- ``dosbox_break`` — halts the *guest CPU*. The MCP can then read
+  registers and memory while paused. This is the gdb-side interrupt;
+  the running DOS program doesn't see it.
+- ``dosbox_press_combo(["ctrl", "c"])`` — sends Ctrl+C as keyboard
+  input to the running DOS program (which DOS will interpret as the
+  break signal — INT 23h, etc.). The CPU keeps running.
+
+### Pattern: capture the screen
+
+Two tools, pick by mode:
+
+- **Text mode (mode 3, the DOS prompt and most text-mode TUIs)** —
+  ``dosbox_screen`` is fastest. Returns the 80×25 character grid as
+  a single string with one row per line. Reads VGA text memory at
+  ``0xB8000`` directly via the GDB stub.
+
+- **Graphical modes (installers, games, mode 13h, SVGA)** —
+  ``dosbox_screenshot`` returns a PNG of the actual framebuffer.
+
+```
+# Path-based (recommended for the LLM agent — pair with Read):
+r = dosbox_screenshot(path="/tmp/installer-step-3.png")
+# Then: Read(r["path"]) to view the image.
+
+# Or auto-tempfile (when you don't care about the path):
+r = dosbox_screenshot()
+# r["path"] points at /tmp/dosbox-screenshot-XXXXXX.png
+```
+
+Use this any time the guest is in a non-text mode — installers like
+Win 3.1's setup, DOS games, anything that calls INT 10h to switch
+to mode 13h or higher.
+
+For a quick "is the guest in text mode?" check, read the BDA video
+mode field at ``0x449``: if it's ``0x03`` you're in 80×25 colour
+text and ``dosbox_screen`` works; otherwise ``dosbox_screenshot``.
 
 ## Footguns
 
@@ -263,19 +313,45 @@ Ctrl-C from gdb-style "halt the running program" is `dosbox_break`,
 
 ## Spawn vs attach: when to pick which
 
-- **Spawn mode (`dosbox_start`)**: best for headless / scripted runs.
-  The MCP owns the lifecycle — `dosbox_restart` gives a clean reset
-  whenever needed. Default unless you have a reason otherwise.
+- **Spawn mode (`dosbox_start`)**: best for scripted runs. The MCP
+  owns the lifecycle — `dosbox_restart` gives a clean reset whenever
+  needed. Default unless you have a reason otherwise.
 - **Attach mode (`dosbox_attach`)**: best when:
-  - You want the SDL window visible (you're watching the guest play
-    out manually while the agent drives some of it).
+  - The user has already started DOSBox-X with a complex interactive
+    workflow that you don't want the MCP to disrupt by killing /
+    restarting.
   - You want to use the curses debugger TUI alongside the MCP — they
     don't conflict for read-only inspection.
-  - You started DOSBox-X with a complex interactive workflow that you
-    don't want the MCP to disrupt by killing/restarting.
 
   In attach mode, `dosbox_stop` and `dosbox_detach` only close the
   MCP's connections; they don't kill the DOSBox-X process.
+
+### Visible vs headless (spawn mode only)
+
+`dosbox_start` and `dosbox_restart` take a `visible: bool`
+(default `False`):
+
+- **`visible=False` (default)**: ``SDL_VIDEODRIVER=dummy`` —
+  DOSBox-X runs without opening a window. Right for automation, CI,
+  any task where the agent is the only audience. ``dosbox_screenshot``
+  still works (it reads the framebuffer over QMP, no display
+  required).
+- **`visible=True`**: DOSBox-X opens a real SDL window. Useful when:
+  - The user wants to watch the guest run alongside the agent (e.g.
+    a long installer).
+  - You're developing or debugging the agent itself and want to
+    *see* what it's doing.
+  - You're producing a recording / demo.
+
+Visible mode requires a display (``$DISPLAY`` or
+``$WAYLAND_DISPLAY``). Without one, DOSBox-X fails to init video at
+spawn time and the call surfaces an error. Visible mode also boots
+slightly slower (real SDL init + window manager round-trips), so
+``wait_for_text`` timeouts may need to be more generous.
+
+`dosbox_status` reports the current value as `active_visible`.
+`dosbox_restart` with no `visible=` argument preserves whatever was
+active; pass it explicitly to flip.
 
 ## When to escalate beyond this skill
 

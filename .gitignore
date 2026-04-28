@@ -50,3 +50,8 @@ desktop.ini
 # ---- DOSBox-X test artifacts (smoke tests write to /tmp by default,
 #      but if you ever direct them to the repo, exclude here) -------
 *.dosbox-x.log
+
+# DOSBox-X writes screenshots / state / movies to ./capture/ in its
+# cwd by default. The QMP `screendump` command always emits a copy
+# there even when we ask it to also place a copy at our chosen path.
+capture/

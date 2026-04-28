@@ -16,7 +16,7 @@ It wraps a single upstream:
 a fork of DOSBox-X that adds two TCP servers — a GDB Remote Serial
 Protocol stub (port 2159 by default) and a QEMU Machine Protocol
 (QMP) server (port 4444). This MCP turns those two transports into a
-single, typed, ~22-tool surface the LLM can drive directly.
+single, typed, ~24-tool surface the LLM can drive directly.
 
 End-user docs are in `README.md`. The companion skill at
 `skills/dosbox/SKILL.md` is the operational guide (workflow patterns,
@@ -60,7 +60,7 @@ dosbox-mcp/
     __main__.py              - allows `python -m dosbox_mcp`
     server.py                - FastMCP construction, tool registration, signal handlers
     state.py                 - DosboxState: process + connection lifecycle
-    tools.py                 - 22 tool functions (the LLM-visible surface)
+    tools.py                 - 24 tool functions (the LLM-visible surface)
   tests/
     smoke_mcp.py             - end-to-end smoke for spawn mode (RSP + QMP)
     smoke_attach.py          - end-to-end smoke for attach mode

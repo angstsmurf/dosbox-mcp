@@ -72,9 +72,11 @@ class DosboxState:
         self._gdb_port: int = 2159
         self._qmp_port: int = 4444
         self._host: str = "127.0.0.1"
-        # Last conf used by start(), so callers can see what's active
-        # via status() and so dispatch can detect mismatches.
+        # Last conf and visibility flag used by start(), so callers
+        # can observe via status() and so dispatch can detect
+        # mismatches.
         self._active_conf: pathlib.Path | None = None
+        self._active_visible: bool | None = None
 
     # ----------------------------------------------------------- config
 
@@ -117,6 +119,7 @@ class DosboxState:
             "base_conf": str(self.base_conf) if self.base_conf else None,
             "active_conf": (str(self._active_conf)
                             if self._active_conf else None),
+            "active_visible": self._active_visible,
             "log": str(self._log_path) if self._log_path else None,
             "externally_managed": self._externally_managed,
         }
@@ -125,17 +128,26 @@ class DosboxState:
 
     def start(self, gdb_port: int | None = None, qmp_port: int | None = None,
               host: str | None = None,
-              conf_path: pathlib.Path | None = None) -> None:
+              conf_path: pathlib.Path | None = None,
+              visible: bool = False) -> None:
         """Spawn DOSBox-X with the remote-debug servers enabled.
 
         Reads $DOSBOX_X_BIN (required). The base conf is, in order of
         precedence: ``conf_path`` argument > $DOSBOX_X_CONF env var >
         none (DOSBox-X built-in defaults only).
 
+        ``visible`` (default False) controls whether DOSBox-X opens a
+        real SDL window. False (the default) forces
+        ``SDL_VIDEODRIVER=dummy`` / ``SDL_AUDIODRIVER=dummy`` —
+        headless mode, suitable for CI and automation. True clears
+        ``dummy`` from the spawn environment so SDL uses whatever real
+        driver is available (x11/wayland on Linux). Visible mode
+        requires ``$DISPLAY`` (or wayland equivalent); DOSBox-X will
+        fail to init video otherwise.
+
         No-op if a managed instance is already running with the SAME
-        base conf. If an instance is running with a DIFFERENT conf,
-        raises — caller must stop()/restart() with the new conf
-        explicitly to avoid silent surprises. Errors if an external
+        base conf AND visibility. If a parameter differs, raises —
+        caller must stop()/restart() to switch. Errors if an external
         instance is currently attached — call detach() first.
         """
         if self._externally_managed:
@@ -152,12 +164,20 @@ class DosboxState:
                     f"conf_path {wanted_conf} does not exist")
 
         if self.is_running:
-            if wanted_conf == self._active_conf:
+            if (wanted_conf == self._active_conf
+                    and visible == self._active_visible):
                 return
+            mismatch = []
+            if wanted_conf != self._active_conf:
+                mismatch.append(
+                    f"conf {self._active_conf!r} → {wanted_conf!r}")
+            if visible != self._active_visible:
+                mismatch.append(
+                    f"visible {self._active_visible} → {visible}")
             raise RuntimeError(
-                f"DOSBox-X is already running with conf "
-                f"{self._active_conf!r}; call dosbox_stop or dosbox_restart "
-                f"with the new conf_path to switch.")
+                "DOSBox-X is already running with different parameters "
+                f"({', '.join(mismatch)}); call dosbox_stop or "
+                "dosbox_restart with the new parameters to switch.")
 
         if gdb_port is not None:
             self._gdb_port = gdb_port
@@ -181,8 +201,20 @@ class DosboxState:
         _import_dosbox_debug()
 
         env = os.environ.copy()
-        env.setdefault("SDL_VIDEODRIVER", "dummy")
-        env.setdefault("SDL_AUDIODRIVER", "dummy")
+        if visible:
+            # Clear inherited 'dummy' so SDL falls back to the real
+            # driver (x11/wayland). Preserve any other value the user
+            # has set (e.g. SDL_VIDEODRIVER=wayland).
+            if env.get("SDL_VIDEODRIVER") == "dummy":
+                env.pop("SDL_VIDEODRIVER")
+            if env.get("SDL_AUDIODRIVER") == "dummy":
+                env.pop("SDL_AUDIODRIVER")
+        else:
+            # Headless: force dummy regardless of what the parent env
+            # has. This is the default and matches how previous
+            # versions of this MCP behaved.
+            env["SDL_VIDEODRIVER"] = "dummy"
+            env["SDL_AUDIODRIVER"] = "dummy"
 
         log = tempfile.NamedTemporaryFile(
             prefix="dosbox-x-mcp-", suffix=".log", delete=False, mode="w+b")
@@ -190,6 +222,7 @@ class DosboxState:
 
         conf = self._compose_conf(override=wanted_conf)
         self._active_conf = wanted_conf
+        self._active_visible = visible
 
         self._proc = subprocess.Popen(
             [str(binary), "-conf", str(conf)],
@@ -271,26 +304,33 @@ class DosboxState:
                 pass
         self._proc = None
         self._active_conf = None
+        self._active_visible = None
 
-    def restart(self, conf_path: pathlib.Path | None = None) -> None:
+    def restart(self, conf_path: pathlib.Path | None = None,
+                visible: bool | None = None) -> None:
         """Kill DOSBox-X and start a fresh process. Errors if attached
         to an externally-managed instance.
 
         ``conf_path`` lets the caller switch to a different base conf
         on restart. None means "use the one currently active, or fall
         back to $DOSBOX_X_CONF if no instance was running."
+
+        ``visible`` lets the caller toggle window visibility on
+        restart. None means "use the one currently active, or False
+        (headless) if no instance was running."
         """
         if self._externally_managed:
             raise RuntimeError(
                 "cannot restart an externally-managed instance; "
                 "detach() and then start() if you want to take over "
                 "the lifecycle, or restart it yourself")
-        # Default: keep the currently-active conf if one was set.
-        # Otherwise: fall back to env (start() does that).
+        # Defaults: keep currently-active values if any.
         if conf_path is None:
             conf_path = self._active_conf
+        if visible is None:
+            visible = bool(self._active_visible) if self._active_visible is not None else False
         self.stop()
-        self.start(conf_path=conf_path)
+        self.start(conf_path=conf_path, visible=visible)
 
     # ---------------------------------------------------------- clients
 

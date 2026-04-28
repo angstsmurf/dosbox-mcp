@@ -14,17 +14,35 @@ of those into a clean, typed tool surface.
 
 ## What you get
 
-22 tools, grouped:
+24 tools, grouped:
 
 | Group       | Tools                                                                       |
 |-------------|-----------------------------------------------------------------------------|
 | Lifecycle   | `dosbox_status`, `dosbox_start`, `dosbox_attach`, `dosbox_detach`, `dosbox_stop`, `dosbox_restart` |
-| Input       | `dosbox_type`, `dosbox_press_key`, `dosbox_reset_input`                     |
-| Screen      | `dosbox_screen`, `dosbox_wait_for_text`                                     |
+| Input       | `dosbox_type`, `dosbox_press_key`, `dosbox_press_combo`, `dosbox_reset_input` |
+| Screen      | `dosbox_screen`, `dosbox_screenshot`, `dosbox_wait_for_text`                |
 | Memory      | `dosbox_read_memory`, `dosbox_write_memory`                                 |
 | Registers   | `dosbox_read_registers`, `dosbox_write_register`                            |
 | Execution   | `dosbox_break`, `dosbox_continue`, `dosbox_step`, `dosbox_set_breakpoint`, `dosbox_clear_breakpoint` |
 | Save state  | `dosbox_savestate`, `dosbox_loadstate`                                      |
+
+`dosbox_screen` reads the 80×25 text page (mode 3) — fast, returns
+plain ASCII. `dosbox_screenshot` captures a PNG of the actual
+framebuffer — works in any video mode, including graphical
+installers and games. Use the latter when the guest isn't in text
+mode.
+
+`dosbox_press_combo(["ctrl", "f5"])` and similar handle modifier
+combinations: keys are pressed in order, held, then released in
+reverse. `dosbox_press_key` is the single-key shortcut.
+
+`dosbox_start` and `dosbox_restart` accept `visible: bool` (default
+`False`). Headless is the right default for automation; pass
+`visible=True` when you want a real SDL window — useful for
+watching an installer run in real time, demoing a session, or
+debugging the agent's prompts. Visible mode requires `$DISPLAY` (or
+`$WAYLAND_DISPLAY`) to be set; without one, DOSBox-X fails to init
+video.
 
 `dosbox_start` and `dosbox_restart` accept an optional `conf_path` so
 the agent can swap base configs per task — useful for switching machine
@@ -117,7 +135,7 @@ independent: you can have both, or just one. All other keys in
 `~/.claude.json` (project history, other entries, settings) are
 preserved verbatim.
 
-After it runs, restart Claude Code. The 22 `dosbox_*` tools become
+After it runs, restart Claude Code. The 24 `dosbox_*` tools become
 available. Verify with `claude mcp list`:
 
 - For a local-scope install: run from inside the project directory.
@@ -265,7 +283,7 @@ dosbox-mcp/
     __main__.py              - allows `python -m dosbox_mcp`
     server.py                - FastMCP server, tool registration, signal handling
     state.py                 - DosboxState: spawn/attach DOSBox-X, manage clients
-    tools.py                 - the 22 tool wrappers
+    tools.py                 - the 24 tool wrappers
   tests/
     smoke_mcp.py             - end-to-end smoke for spawn mode
     smoke_attach.py          - end-to-end smoke for attach mode

@@ -74,7 +74,8 @@ def dosbox_status() -> dict:
 
 def dosbox_start(gdb_port: int = 2159, qmp_port: int = 4444,
                  host: str = "127.0.0.1",
-                 conf_path: str | None = None) -> dict:
+                 conf_path: str | None = None,
+                 visible: bool = False) -> dict:
     """Spawn DOSBox-X with the remote-debug servers enabled.
 
     Reads the binary path from $DOSBOX_X_BIN. The base conf used by
@@ -89,10 +90,17 @@ def dosbox_start(gdb_port: int = 2159, qmp_port: int = 4444,
     cycle counts can also be changed at the prompt with DOS
     commands.
 
+    ``visible`` (default False) controls whether DOSBox-X opens an
+    SDL window. False = headless (SDL_VIDEODRIVER=dummy), the right
+    default for automation. True opens a real window so a human can
+    watch the guest run. Visible mode requires a display (e.g.
+    ``$DISPLAY`` set on Linux); without one DOSBox-X will fail to
+    init video. Either way, ``dosbox_screenshot`` works regardless.
+
     No-op if a managed instance is already running with the SAME
-    base conf. If running with a DIFFERENT conf, errors — use
-    ``dosbox_restart(conf_path=...)`` or ``dosbox_stop`` then
-    ``dosbox_start(conf_path=...)``. Errors if attached to an
+    parameters (conf + visible). If something differs, errors — use
+    ``dosbox_restart`` to switch, or ``dosbox_stop`` then
+    ``dosbox_start`` again. Errors if attached to an
     externally-managed instance — call ``dosbox_detach`` first.
     """
     try:
@@ -101,7 +109,7 @@ def dosbox_start(gdb_port: int = 2159, qmp_port: int = 4444,
         return _err(str(e))
     try:
         get_state().start(gdb_port=gdb_port, qmp_port=qmp_port, host=host,
-                          conf_path=cp)
+                          conf_path=cp, visible=visible)
     except DosboxNotConfigured as e:
         return _err(str(e))
     except Exception as e:
@@ -155,17 +163,23 @@ def dosbox_stop() -> dict:
     return _ok()
 
 
-def dosbox_restart(conf_path: str | None = None) -> dict:
+def dosbox_restart(conf_path: str | None = None,
+                   visible: bool | None = None) -> dict:
     """Kill DOSBox-X and start a fresh process.
 
     Useful when the DOS prompt has accumulated junk input from earlier
     interactions, to roll back to a clean state without using
-    save-states, or to switch base conf between tasks.
+    save-states, to switch base conf between tasks, or to flip
+    visibility on/off.
 
     ``conf_path`` (optional): swap to a different conf on restart.
-    None means "keep using whatever base conf was active before this
-    restart, falling back to $DOSBOX_X_CONF if no instance was
-    running."
+    None means "keep the conf that was active before this restart,
+    falling back to $DOSBOX_X_CONF if no instance was running."
+
+    ``visible`` (optional): toggle window visibility on restart. None
+    means "keep the current visibility, defaulting to False
+    (headless) if no instance was running." Pass True to bring up an
+    SDL window for the new spawn, False to go back to headless.
 
     Errors if currently attached to an externally-managed instance.
     """
@@ -174,7 +188,7 @@ def dosbox_restart(conf_path: str | None = None) -> dict:
     except FileNotFoundError as e:
         return _err(str(e))
     try:
-        get_state().restart(conf_path=cp)
+        get_state().restart(conf_path=cp, visible=visible)
     except Exception as e:
         return _err(f"restart failed: {e}")
     return _ok(**get_state().status())
@@ -201,14 +215,62 @@ def dosbox_press_key(key: str, hold_ms: int = 100) -> dict:
 
     Examples: "a", "ret" (Enter), "esc", "spc", "tab",
     "f1".."f12", "up", "down", "left", "right", "home", "end".
-    To send Ctrl-C use ``key="c", modifiers=...`` — but this simple tool
-    doesn't take modifiers; use ``dosbox_break`` for an interrupt.
+
+    For modifier combinations (Ctrl+F5, Alt+Enter, …) use
+    ``dosbox_press_combo`` instead. For sending the GDB-level Ctrl-C
+    that halts the guest CPU (not a guest-keyboard Ctrl+C),
+    use ``dosbox_break``.
     """
     try:
         get_state().qmp().key_press(key, hold_time=hold_ms / 1000.0)
     except QMPError as e:
         return _err(f"qmp key_press failed: {e}")
     return _ok(key=key)
+
+
+def dosbox_press_combo(keys: list[str], hold_ms: int = 100) -> dict:
+    """Press multiple keys simultaneously (modifier combinations).
+
+    Each name in ``keys`` is pressed *down* in the given order, then
+    held for ``hold_ms``, then released in reverse order. For
+    standard combos put modifiers first:
+
+        dosbox_press_combo(["ctrl", "f5"])         # screenshot
+        dosbox_press_combo(["alt", "ret"])         # toggle fullscreen
+        dosbox_press_combo(["ctrl", "alt", "del"]) # warm reboot
+        dosbox_press_combo(["ctrl", "c"])          # guest-side Ctrl+C
+                                                   # (input to the running
+                                                   # DOS program; NOT the
+                                                   # CPU-halt — for that
+                                                   # use dosbox_break)
+
+    Key names match ``dosbox_press_key``: ``ctrl``, ``alt``, ``shift``,
+    ``ret``, ``esc``, ``f1``..``f12``, etc., plus single letters.
+    """
+    if not keys:
+        return _err("keys must be a non-empty list")
+    qmp = get_state().qmp()
+    pressed: list[str] = []
+    try:
+        for k in keys:
+            qmp.key_down(k)
+            pressed.append(k)
+        if hold_ms > 0:
+            time.sleep(hold_ms / 1000.0)
+        for k in reversed(pressed):
+            qmp.key_up(k)
+        pressed.clear()
+    except QMPError as e:
+        # Best-effort cleanup: release any keys we managed to press
+        # before the failure, so the keyboard isn't left with stuck
+        # modifiers.
+        for k in reversed(pressed):
+            try:
+                qmp.key_up(k)
+            except QMPError:
+                pass
+        return _err(f"qmp combo failed: {e}")
+    return _ok(combo=keys)
 
 
 def dosbox_reset_input() -> dict:
@@ -229,11 +291,50 @@ def dosbox_reset_input() -> dict:
 
 # =================================================== screen / waiting
 
+def dosbox_screenshot(path: str | None = None) -> dict:
+    """Capture a PNG screenshot of the DOSBox-X framebuffer.
+
+    Works in any video mode — text *and* graphics. Use this (not
+    ``dosbox_screen``) when the guest is in a graphical mode (e.g.
+    Windows installer, a game, mode 13h, SVGA modes).
+
+    ``path``: where to write the PNG. If omitted, writes to a temp
+    file under ``$TMPDIR`` (Linux: typically ``/tmp/``). The reply
+    always returns the path the file landed at, plus the byte size.
+
+    The agent can read the resulting file with Claude Code's ``Read``
+    tool to view the image.
+    """
+    import tempfile
+    qmp_args: dict[str, Any] = {}
+    if path is None:
+        f = tempfile.NamedTemporaryFile(
+            prefix="dosbox-screenshot-", suffix=".png", delete=False)
+        f.close()
+        out_path = f.name
+    else:
+        import pathlib
+        out_path = str(pathlib.Path(path).expanduser().resolve())
+    qmp_args["file"] = out_path
+    try:
+        result = get_state().qmp()._send_command("screendump", qmp_args)
+    except QMPError as e:
+        return _err(f"qmp screendump failed: {e}")
+    ret = result.get("return", {}) if isinstance(result, dict) else {}
+    if "error" in result:
+        # QMP returned an error response
+        return _err(f"screendump failed: {result['error']}")
+    return _ok(path=out_path,
+               size=ret.get("size"),
+               format=ret.get("format", "png"))
+
+
 def dosbox_screen() -> dict:
     """Return the 80x25 VGA text page as a single string with one row
     per line. Trailing whitespace stripped.
 
-    Reads VGA memory at 0xB8000 via the GDB stub.
+    Reads VGA memory at 0xB8000 via the GDB stub. Text mode only —
+    use ``dosbox_screenshot`` for graphical modes.
     """
     try:
         rows = get_state().gdb().screen_dump(width=80, height=25)
@@ -452,8 +553,8 @@ ALL_TOOLS = [
     dosbox_status,
     dosbox_start, dosbox_attach, dosbox_detach,
     dosbox_stop, dosbox_restart,
-    dosbox_type, dosbox_press_key, dosbox_reset_input,
-    dosbox_screen, dosbox_wait_for_text,
+    dosbox_type, dosbox_press_key, dosbox_press_combo, dosbox_reset_input,
+    dosbox_screen, dosbox_screenshot, dosbox_wait_for_text,
     dosbox_read_memory, dosbox_write_memory,
     dosbox_read_registers, dosbox_write_register,
     dosbox_break, dosbox_continue, dosbox_step,
