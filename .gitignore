@@ -1,0 +1,52 @@
+# ---- Python -------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+
+# ---- Build / packaging --------------------------------------------
+build/
+dist/
+
+# ---- Virtual envs / uv --------------------------------------------
+.venv/
+venv/
+env/
+
+# uv writes a lockfile here. For applications (which this is —
+# distributed as a stdio-launched MCP server), committing uv.lock
+# gives reproducible installs across machines. Leaving it ignored is
+# a deliberate choice if you'd rather pin only the floor in
+# pyproject.toml. Flip the line below if you want to track it.
+uv.lock
+
+# ---- Tooling caches -----------------------------------------------
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ---- Editor / IDE -------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+*.rej
+
+# ---- OS junk ------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Local secrets / per-user env --------------------------------
+.env
+.envrc
+.direnv/
+
+# ---- DOSBox-X test artifacts (smoke tests write to /tmp by default,
+#      but if you ever direct them to the repo, exclude here) -------
+*.dosbox-x.log
