@@ -395,6 +395,12 @@ class DosboxState:
         out.write(f"gdbserver port = {self._gdb_port}\n")
         out.write("qmpserver = true\n")
         out.write(f"qmpserver port = {self._qmp_port}\n")
+        # Suppress the "Are you sure you want to quit?" dialog that
+        # DOSBox-X otherwise raises when we terminate it via SIGTERM
+        # while a DOS program is running — it blocks our headless
+        # shutdown waiting for a click. CheckQuit() returns immediately
+        # when this is "false". (Section is [dosbox]; see sdlmain.cpp.)
+        out.write("quit warning = false\n")
         out.close()
         return pathlib.Path(out.name)
 
