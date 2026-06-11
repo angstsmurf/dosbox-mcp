@@ -5,6 +5,7 @@ description = "MCP server that drives DOSBox-X (lokkju/dosbox-x-remotedebug) for
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=1.0",
+    "capstone>=5.0",
 ]
 
 [project.scripts]

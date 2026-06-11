@@ -20,6 +20,11 @@ from typing import Any
 
 from .state import DosboxNotConfigured, GDBError, QMPError, get_state
 
+try:
+    import capstone  # type: ignore
+except ImportError:  # pragma: no cover - exercised only without the dep
+    capstone = None
+
 
 # Mapping from x86 register names (as the LLM is likely to use them) to
 # the integer indices the lokkju GDBClient expects.
@@ -453,6 +458,80 @@ def dosbox_write_register(name: str, value: str) -> dict:
     return _ok(register=name, value=hex(v))
 
 
+# ========================================================= disassembly
+
+# Longest possible x86 instruction is 15 bytes; we over-read by this
+# factor of `count` so capstone always has enough bytes to decode the
+# requested number of instructions even if they're all maximal length.
+_MAX_INSN_LEN = 15
+
+
+def dosbox_disassemble(address: str | None = None, count: int = 16,
+                       bits: int = 16) -> dict:
+    """Disassemble guest instructions starting at a linear address.
+
+    Reads the bytes over the GDB stub (same path as
+    ``dosbox_read_memory``) and decodes them with Capstone. This is
+    disassembly only — for decompilation, dump the bytes and feed them
+    to Ghidra.
+
+    ``address``: hex string ("0x1234"). If omitted, disassembles from
+    the current program counter (linear ``eip``).
+
+    ``count``: number of instructions to decode (1..256, default 16).
+
+    ``bits``: CPU decode mode. 16 (default) for plain real-mode DOS;
+    32 for a protected-mode DOS extender (DOS/4GW etc.). This is *not*
+    auto-detected — pick the right one for the program. Decoding 16-bit
+    code as 32 (or vice versa) yields plausible-looking garbage.
+
+    Returns a list of ``{addr, bytes, mnemonic, op_str, size}`` dicts,
+    one per instruction, plus the ``end`` address (first byte after the
+    last decoded instruction) so a follow-up call can continue.
+    """
+    if capstone is None:
+        return _err("capstone not installed; add 'capstone>=5.0' to the "
+                    "dosbox-mcp environment and reinstall")
+    if bits not in (16, 32):
+        return _err(f"bits must be 16 or 32, got {bits}")
+    if count <= 0 or count > 256:
+        return _err(f"count {count} out of range (1..256)")
+
+    st = get_state()
+    try:
+        if address is None:
+            regs = st.gdb().read_registers()
+            addr = int(regs["eip"])
+        else:
+            addr = _parse_addr(address)
+    except ValueError as e:
+        return _err(f"bad address {address!r}: {e}")
+    except GDBError as e:
+        return _err(f"gdb read_registers failed: {e}")
+
+    n_bytes = count * _MAX_INSN_LEN
+    try:
+        data = st.gdb().read_memory(addr, n_bytes)
+    except GDBError as e:
+        return _err(f"gdb read_memory failed: {e}")
+
+    mode = capstone.CS_MODE_16 if bits == 16 else capstone.CS_MODE_32
+    md = capstone.Cs(capstone.CS_ARCH_X86, mode)
+    insns = []
+    for insn in md.disasm(data, addr):
+        if len(insns) >= count:
+            break
+        insns.append({
+            "addr": hex(insn.address),
+            "bytes": insn.bytes.hex(),
+            "mnemonic": insn.mnemonic,
+            "op_str": insn.op_str,
+            "size": insn.size,
+        })
+    end = addr + sum(i["size"] for i in insns)
+    return _ok(bits=bits, count=len(insns), end=hex(end), insns=insns)
+
+
 # ============================================================ execution
 
 def dosbox_break() -> dict:
@@ -557,6 +636,7 @@ ALL_TOOLS = [
     dosbox_screen, dosbox_screenshot, dosbox_wait_for_text,
     dosbox_read_memory, dosbox_write_memory,
     dosbox_read_registers, dosbox_write_register,
+    dosbox_disassemble,
     dosbox_break, dosbox_continue, dosbox_step,
     dosbox_set_breakpoint, dosbox_clear_breakpoint,
     dosbox_savestate, dosbox_loadstate,

@@ -14,7 +14,7 @@ of those into a clean, typed tool surface.
 
 ## What you get
 
-24 tools, grouped:
+25 tools, grouped:
 
 | Group       | Tools                                                                       |
 |-------------|-----------------------------------------------------------------------------|
@@ -23,6 +23,7 @@ of those into a clean, typed tool surface.
 | Screen      | `dosbox_screen`, `dosbox_screenshot`, `dosbox_wait_for_text`                |
 | Memory      | `dosbox_read_memory`, `dosbox_write_memory`                                 |
 | Registers   | `dosbox_read_registers`, `dosbox_write_register`                            |
+| Disassembly | `dosbox_disassemble`                                                        |
 | Execution   | `dosbox_break`, `dosbox_continue`, `dosbox_step`, `dosbox_set_breakpoint`, `dosbox_clear_breakpoint` |
 | Save state  | `dosbox_savestate`, `dosbox_loadstate`                                      |
 
